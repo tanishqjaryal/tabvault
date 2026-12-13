@@ -1,0 +1,212 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme='dark'] {
+  --bg-surface: rgba(15, 23, 42, 0.72);
+  --bg-card: rgba(15, 23, 42, 0.62);
+  --bg-card-hover: rgba(30, 41, 59, 0.78);
+  --bg-elevated: rgba(15, 23, 42, 0.92);
+  --bg-input: rgba(15, 23, 42, 0.68);
+  --border-subtle: rgba(148, 163, 184, 0.18);
+  --border-strong: rgba(148, 163, 184, 0.34);
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --danger: #f43f5e;
+  --success: #10b981;
+  --ease-zen: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme='light'] {
+  --bg-surface: rgba(255, 255, 255, 0.76);
+  --bg-card: rgba(255, 255, 255, 0.72);
+  --bg-card-hover: rgba(255, 255, 255, 0.92);
+  --bg-elevated: rgba(255, 255, 255, 0.96);
+  --bg-input: rgba(255, 255, 255, 0.85);
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --danger: #e11d48;
+  --success: #059669;
+  --ease-zen: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  color: var(--text-primary);
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+/* Constrained popup width (380px) with zero horizontal scrollbars */
+.popup-body {
+  width: 380px;
+  min-height: 320px;
+  max-height: 560px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+}
+
+/* Glassmorphism surfaces */
+.glass-panel {
+  background: var(--bg-surface);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--border-subtle);
+}
+
+.glass-card {
+  background: var(--bg-card);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid var(--border-subtle);
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.glass-card:hover {
+  border-color: var(--border-strong);
+}
+
+.glass-modal {
+  background: var(--bg-elevated);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid var(--border-strong);
+}
+
+/* ---------------- Zen Mode Smooth Animations (350ms cubic-bezier(0.16, 1, 0.3, 1)) ---------------- */
+.zen-clock-digits {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  text-shadow: 0 8px 32px rgba(0, 0, 0, 0.28);
+}
+
+.zen-hero-layer {
+  transition:
+    opacity 350ms var(--ease-zen),
+    transform 350ms var(--ease-zen);
+  will-change: opacity, transform;
+}
+
+.zen-hero-visible {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  pointer-events: auto;
+}
+
+.zen-hero-hidden {
+  opacity: 0;
+  transform: scale(0.92) translateY(-14px);
+  pointer-events: none;
+}
+
+.workspace-navbar {
+  transition:
+    transform 350ms var(--ease-zen),
+    opacity 350ms var(--ease-zen);
+  will-change: transform, opacity;
+}
+
+.workspace-navbar-visible {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.workspace-navbar-hidden {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.workspace-content {
+  transition:
+    opacity 350ms var(--ease-zen),
+    transform 350ms var(--ease-zen);
+  will-change: opacity, transform;
+}
+
+.workspace-content-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.workspace-content-hidden {
+  opacity: 0;
+  transform: translateY(20px) scale(0.985);
+  pointer-events: none;
+}
+
+@keyframes boardStaggerIn {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.board-stagger-enter {
+  animation: boardStaggerIn 350ms var(--ease-zen) both;
+  animation-delay: calc(var(--stagger-index, 0) * 45ms);
+}
+
+/* Privacy Mode blur with smooth hover-to-peek */
+.privacy-blur .privacy-sensitive {
+  filter: blur(7px);
+  transition: filter 160ms ease;
+  user-select: none;
+}
+
+.privacy-blur .bookmark-row:hover .privacy-sensitive {
+  filter: blur(0);
+}
+
+/* Drag and Drop visual states */
+.drag-over-board {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.35);
+}
+
+.drag-over-top {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+
+.drag-over-bottom {
+  box-shadow: inset 0 -2px 0 0 var(--accent);
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}

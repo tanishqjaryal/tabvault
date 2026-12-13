@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "TabVault — Smart Bookmark & Tab Manager",
+  "version": "2.3.0",
+  "description": "Minimalist Zen New Tab & local-first visual bookmark workspace with universal type-anywhere launcher, live Clock & Weather hero, Open Tabs Sidebar, Tab Group launcher, Ctrl+K Command Palette, Quick Save, Link Cleaner, and SHA-256 PIN Vault.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Quick Save to TabVault",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "bookmarks",
+    "storage",
+    "tabs",
+    "tabGroups",
+    "activeTab",
+    "notifications",
+    "favicon",
+    "scripting",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "https://open-meteo.com/*",
+    "https://*.open-meteo.com/*"
+  ],
+  "commands": {
+    "quick-save": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
+      "description": "Quick Save the active tab to TabVault Inbox"
+    }
+  }
+}
