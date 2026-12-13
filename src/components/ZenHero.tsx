@@ -54,125 +54,164 @@ function WeatherIcon({ kind, isDay }: { kind: WeatherConditionKind; isDay: boole
   }
 }
 
-export const ZenHero: React.FC<ZenHeroProps> = ({
-  visible,
-  clockFormat,
-  weatherCity,
-  weatherUnit,
-  onToggleClockFormat,
-  onOpenWeatherSettings
-}) => {
-  const [now, setNow] = useState<Date>(() => new Date());
-  const [weather, setWeather] = useState<WeatherData | null>(() => {
-    const key = weatherCity.trim() ? `city:${weatherCity.trim().toLowerCase()}` : 'auto';
-    return readCachedWeather(key);
-  });
-  const [weatherError, setWeatherError] = useState(false);
+export const ZenHero: React.FC<ZenHeroProps> = React.memo(
+  ({
+    visible,
+    clockFormat,
+    weatherCity,
+    weatherUnit,
+    onToggleClockFormat,
+    onOpenWeatherSettings
+  }) => {
+    const [now, setNow] = useState<Date>(() => new Date());
+    const [weather, setWeather] = useState<WeatherData | null>(() => {
+      const key = weatherCity.trim() ? `city:${weatherCity.trim().toLowerCase()}` : 'auto';
+      return readCachedWeather(key);
+    });
+    const [weatherError, setWeatherError] = useState(false);
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+    // Pause clock interval when tab is hidden or Zen Mode is not visible
+    useEffect(() => {
+      if (!visible) return;
 
-  useEffect(() => {
-    let cancelled = false;
-    setWeatherError(false);
-    fetchWeather(weatherCity)
-      .then((data) => {
-        if (!cancelled) setWeather(data);
-      })
-      .catch(() => {
-        if (!cancelled) setWeatherError(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [weatherCity]);
+      let timerId: number | null = null;
 
-  const hours24 = now.getHours();
-  const minutes = String(now.getMinutes()).padStart(2, '0');
-  const displayHours =
-    clockFormat === '12h'
-      ? String(hours24 % 12 || 12).padStart(2, '0')
-      : String(hours24).padStart(2, '0');
-  const meridiem = clockFormat === '12h' ? (hours24 >= 12 ? 'PM' : 'AM') : '';
+      const startTimer = () => {
+        if (timerId !== null || document.hidden) return;
+        setNow(new Date());
+        timerId = window.setInterval(() => {
+          if (!document.hidden) {
+            setNow(new Date());
+          }
+        }, 1000);
+      };
 
-  const formattedDate = now.toLocaleDateString(undefined, {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric'
-  });
+      const stopTimer = () => {
+        if (timerId !== null) {
+          window.clearInterval(timerId);
+          timerId = null;
+        }
+      };
 
-  const condition = weather ? describeWeatherCode(weather.weatherCode) : null;
+      const handleVisibilityChange = () => {
+        if (document.hidden) {
+          stopTimer();
+        } else {
+          startTimer();
+        }
+      };
 
-  return (
-    <section
-      aria-label="Zen Mode Clock and Weather"
-      aria-hidden={!visible}
-      className={`zen-hero-layer fixed inset-0 z-20 flex flex-col items-center justify-center px-6 pb-20 text-center ${
-        visible ? 'zen-hero-visible' : 'zen-hero-hidden'
-      }`}
-    >
-      <div className="flex w-full max-w-xl flex-col items-center">
-        {/* Compact Glassmorphic Weather Badge */}
-        <button
-          type="button"
-          onClick={onOpenWeatherSettings}
-          title="Click to configure city or temperature unit"
-          className="glass-panel mb-6 inline-flex items-center gap-2.5 rounded-full px-4 py-1.5 text-xs font-medium text-primary shadow-card transition-all duration-200 hover:scale-[1.02] hover:border-strong"
-        >
-          {weather && condition ? (
-            <>
-              <WeatherIcon kind={condition.kind} isDay={weather.isDay} />
-              <span className="font-semibold tracking-tight">
-                {formatTemperature(weather.temperatureC, weatherUnit)}
-              </span>
-              <span className="opacity-35">•</span>
-              <span className="text-secondary">{condition.label}</span>
-              <span className="opacity-35">•</span>
-              <span className="inline-flex items-center gap-1 text-secondary">
-                <MapPin className="h-3 w-3 opacity-75" />
-                {weather.city}
-              </span>
-            </>
-          ) : weatherError ? (
-            <span className="inline-flex items-center gap-1.5 text-secondary">
-              <MapPin className="h-3.5 w-3.5 text-indigo-400" />
-              Set city for weather
-            </span>
-          ) : (
-            <span className="text-muted">Loading weather…</span>
-          )}
-        </button>
+      startTimer();
+      document.addEventListener('visibilitychange', handleVisibilityChange);
 
-        {/* Large Crisp Digital Clock with Tabular Numbers + 12h/24h Toggle */}
-        <div className="group relative flex items-baseline justify-center gap-3">
-          <time
-            dateTime={now.toISOString()}
-            className="zen-clock-digits select-none text-7xl font-semibold text-primary sm:text-8xl md:text-9xl"
-          >
-            {displayHours}:{minutes}
-          </time>
-          {meridiem && (
-            <span className="text-2xl font-medium tracking-wide text-secondary sm:text-3xl">
-              {meridiem}
-            </span>
-          )}
+      return () => {
+        stopTimer();
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      };
+    }, [visible]);
+
+    useEffect(() => {
+      let cancelled = false;
+      setWeatherError(false);
+      fetchWeather(weatherCity)
+        .then((data) => {
+          if (!cancelled) setWeather(data);
+        })
+        .catch(() => {
+          if (!cancelled) setWeatherError(true);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [weatherCity]);
+
+    const hours24 = now.getHours();
+    const minutes = String(now.getMinutes()).padStart(2, '0');
+    const displayHours =
+      clockFormat === '12h'
+        ? String(hours24 % 12 || 12).padStart(2, '0')
+        : String(hours24).padStart(2, '0');
+    const meridiem = clockFormat === '12h' ? (hours24 >= 12 ? 'PM' : 'AM') : '';
+
+    const formattedDate = now.toLocaleDateString(undefined, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric'
+    });
+
+    const condition = weather ? describeWeatherCode(weather.weatherCode) : null;
+
+    return (
+      <section
+        aria-label="Zen Mode Clock and Weather"
+        aria-hidden={!visible}
+        className={`zen-hero-layer fixed inset-0 z-20 flex flex-col items-center justify-center px-6 pb-20 text-center ${
+          visible ? 'zen-hero-visible' : 'zen-hero-hidden'
+        }`}
+      >
+        <div className="flex w-full max-w-xl flex-col items-center">
+          {/* Compact Glassmorphic Weather Badge */}
           <button
             type="button"
-            onClick={onToggleClockFormat}
-            title="Switch between 12-hour and 24-hour clock"
-            className="glass-panel absolute -right-14 top-1/2 -translate-y-1/2 rounded-full px-2.5 py-1 text-[11px] font-semibold text-secondary opacity-0 transition-all duration-200 hover:border-strong hover:text-primary group-hover:opacity-100 focus:opacity-100"
+            onClick={onOpenWeatherSettings}
+            title="Click to configure city or temperature unit"
+            className="glass-panel mb-6 inline-flex items-center gap-2.5 rounded-full border-white/10 px-4 py-1.5 text-xs font-medium text-primary shadow-card transition-transform duration-200 hover:scale-[1.02] hover:border-strong"
           >
-            {clockFormat.toUpperCase()}
+            {weather && condition ? (
+              <>
+                <WeatherIcon kind={condition.kind} isDay={weather.isDay} />
+                <span className="font-semibold tracking-tight">
+                  {formatTemperature(weather.temperatureC, weatherUnit)}
+                </span>
+                <span className="opacity-35">•</span>
+                <span className="text-secondary">{condition.label}</span>
+                <span className="opacity-35">•</span>
+                <span className="inline-flex items-center gap-1 text-secondary">
+                  <MapPin className="h-3 w-3 opacity-75" />
+                  {weather.city}
+                </span>
+              </>
+            ) : weatherError ? (
+              <span className="inline-flex items-center gap-1.5 text-secondary">
+                <MapPin className="h-3.5 w-3.5 text-indigo-400" />
+                Set city for weather
+              </span>
+            ) : (
+              <span className="text-muted">Loading weather…</span>
+            )}
           </button>
-        </div>
 
-        {/* Today's Date */}
-        <p className="mt-3 text-base font-medium tracking-wide text-secondary sm:text-lg">
-          {formattedDate}
-        </p>
-      </div>
-    </section>
-  );
-};
+          {/* Large Crisp Digital Clock with Tabular Numbers + 12h/24h Toggle */}
+          <div className="group relative flex items-baseline justify-center gap-3">
+            <time
+              dateTime={now.toISOString()}
+              className="zen-clock-digits select-none text-7xl font-semibold text-primary sm:text-8xl md:text-9xl"
+            >
+              {displayHours}:{minutes}
+            </time>
+            {meridiem && (
+              <span className="text-2xl font-medium tracking-wide text-secondary sm:text-3xl">
+                {meridiem}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onToggleClockFormat}
+              title="Switch between 12-hour and 24-hour clock"
+              className="glass-panel absolute -right-14 top-1/2 -translate-y-1/2 rounded-full border-white/10 px-2.5 py-1 text-[11px] font-semibold text-secondary opacity-0 transition-opacity duration-200 hover:border-strong hover:text-primary group-hover:opacity-100 focus:opacity-100"
+            >
+              {clockFormat.toUpperCase()}
+            </button>
+          </div>
+
+          {/* Today's Date */}
+          <p className="mt-3 text-base font-medium tracking-wide text-secondary sm:text-lg">
+            {formattedDate}
+          </p>
+        </div>
+      </section>
+    );
+  }
+);
+
+ZenHero.displayName = 'ZenHero';

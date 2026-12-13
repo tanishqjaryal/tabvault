@@ -4,13 +4,13 @@
 
 :root,
 [data-theme='dark'] {
-  --bg-surface: rgba(15, 23, 42, 0.72);
-  --bg-card: rgba(15, 23, 42, 0.62);
-  --bg-card-hover: rgba(30, 41, 59, 0.78);
-  --bg-elevated: rgba(15, 23, 42, 0.92);
-  --bg-input: rgba(15, 23, 42, 0.68);
-  --border-subtle: rgba(148, 163, 184, 0.18);
-  --border-strong: rgba(148, 163, 184, 0.34);
+  --bg-surface: rgba(15, 23, 42, 0.76);
+  --bg-card: rgba(15, 23, 42, 0.64);
+  --bg-card-hover: rgba(30, 41, 59, 0.8);
+  --bg-elevated: rgba(15, 23, 42, 0.94);
+  --bg-input: rgba(15, 23, 42, 0.72);
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.22);
   --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
@@ -22,11 +22,11 @@
 }
 
 [data-theme='light'] {
-  --bg-surface: rgba(255, 255, 255, 0.76);
-  --bg-card: rgba(255, 255, 255, 0.72);
-  --bg-card-hover: rgba(255, 255, 255, 0.92);
+  --bg-surface: rgba(255, 255, 255, 0.82);
+  --bg-card: rgba(255, 255, 255, 0.78);
+  --bg-card-hover: rgba(255, 255, 255, 0.94);
   --bg-elevated: rgba(255, 255, 255, 0.96);
-  --bg-input: rgba(255, 255, 255, 0.85);
+  --bg-input: rgba(255, 255, 255, 0.88);
   --border-subtle: rgba(15, 23, 42, 0.1);
   --border-strong: rgba(15, 23, 42, 0.22);
   --text-primary: #0f172a;
@@ -50,7 +50,6 @@ body {
   min-height: 100vh;
   color: var(--text-primary);
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  transition: background-color 200ms ease, color 200ms ease;
 }
 
 /* Constrained popup width (380px) with zero horizontal scrollbars */
@@ -63,20 +62,30 @@ body {
   background: var(--bg-elevated);
 }
 
-/* Glassmorphism surfaces */
+/* GPU-friendly wallpaper layer */
+.wallpaper-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -10;
+  pointer-events: none;
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+/* Lightweight glassmorphism strictly on compact cards & panels (backdrop-blur-md equivalent) */
 .glass-panel {
   background: var(--bg-surface);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
 }
 
 .glass-card {
   background: var(--bg-card);
-  backdrop-filter: blur(16px) saturate(135%);
-  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
-  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
 .glass-card:hover {
@@ -85,8 +94,8 @@ body {
 
 .glass-modal {
   background: var(--bg-elevated);
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-strong);
 }
 
@@ -157,7 +166,7 @@ body {
 @keyframes boardStaggerIn {
   0% {
     opacity: 0;
-    transform: translateY(18px) scale(0.97);
+    transform: translateY(16px) scale(0.975);
   }
   100% {
     opacity: 1;
@@ -167,7 +176,26 @@ body {
 
 .board-stagger-enter {
   animation: boardStaggerIn 350ms var(--ease-zen) both;
-  animation-delay: calc(var(--stagger-index, 0) * 45ms);
+  animation-delay: calc(var(--stagger-index, 0) * 40ms);
+}
+
+@keyframes boardHighlightPulse {
+  0% {
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.9), 0 0 28px rgba(99, 102, 241, 0.35);
+    border-color: rgba(129, 140, 248, 0.9);
+  }
+  70% {
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.55), 0 0 18px rgba(99, 102, 241, 0.2);
+    border-color: rgba(129, 140, 248, 0.65);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0);
+    border-color: var(--border-subtle);
+  }
+}
+
+.board-highlight-ring {
+  animation: boardHighlightPulse 2200ms ease-out forwards;
 }
 
 /* Privacy Mode blur with smooth hover-to-peek */

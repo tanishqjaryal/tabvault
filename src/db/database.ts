@@ -50,7 +50,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   wallpaperId: 'dark-aurora',
   customWallpaperDataUrl: '',
   privacyMode: false,
-  compactMode: false,
+  compactMode: true,
   openTabsSidebarOpen: true,
   activePageId: '',
   quickSavePageId: '',

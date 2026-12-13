@@ -16,7 +16,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import type { AppSettings, Board, Bookmark, Page, ThemeMode, TrashItem } from '../types/models';
-import { BOARD_COLORS, WALLPAPER_PRESETS } from '../utils/wallpapers';
+import { BOARD_COLORS, WALLPAPER_PRESETS, compressWallpaperImage } from '../utils/wallpapers';
 import { clearWeatherCache } from '../utils/weather';
 import {
   checkBookmarkReachability,
@@ -42,7 +42,7 @@ const ModalShell: React.FC<ModalShellProps> = ({
   maxWidth = 'max-w-md'
 }) => (
   <div
-    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+    className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
     onClick={onClose}
   >
     <div
@@ -404,16 +404,23 @@ export const WallpaperModal: React.FC<{
 }> = ({ settings, onUpdate, onClose }) => {
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdate({ customWallpaperDataUrl: reader.result });
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressedDataUrl = await compressWallpaperImage(file, 1920, 0.82);
+      onUpdate({ customWallpaperDataUrl: compressedDataUrl });
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          onUpdate({ customWallpaperDataUrl: reader.result });
+        }
+      };
+      reader.readAsDataURL(file);
+    } finally {
+      e.target.value = '';
+    }
   };
 
   return (
@@ -447,7 +454,7 @@ export const WallpaperModal: React.FC<{
             <div>
               <div className="text-sm font-medium text-primary">Custom Local Wallpaper</div>
               <div className="text-xs text-muted">
-                Stored locally in IndexedDB — works 100% offline.
+                Auto-compressed (max 1920px WebP/JPEG) & cached for 0ms instant load.
               </div>
             </div>
           </div>

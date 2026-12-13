@@ -37,25 +37,38 @@ export const OpenTabsSidebar: React.FC<OpenTabsSidebarProps> = ({
   }, []);
 
   useEffect(() => {
-    refreshTabs();
+    if (!open) return;
+    if (!document.hidden) {
+      refreshTabs();
+    }
     if (!isChromeExtensionEnv() || !chrome.tabs) return;
 
     const handleChange = () => {
-      refreshTabs();
+      if (!document.hidden) {
+        refreshTabs();
+      }
+    };
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        refreshTabs();
+      }
     };
 
     chrome.tabs.onCreated.addListener(handleChange);
     chrome.tabs.onRemoved.addListener(handleChange);
     chrome.tabs.onUpdated.addListener(handleChange);
     chrome.tabs.onMoved.addListener(handleChange);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       chrome.tabs.onCreated.removeListener(handleChange);
       chrome.tabs.onRemoved.removeListener(handleChange);
       chrome.tabs.onUpdated.removeListener(handleChange);
       chrome.tabs.onMoved.removeListener(handleChange);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [refreshTabs]);
+  }, [open, refreshTabs]);
 
   if (!open) return null;
 
@@ -83,7 +96,7 @@ export const OpenTabsSidebar: React.FC<OpenTabsSidebarProps> = ({
   return (
     <aside
       aria-label="Open Browser Tabs"
-      className="glass-panel flex w-80 shrink-0 flex-col border-y-0 border-r-0 lg:sticky lg:top-[61px] lg:h-[calc(100vh-61px)]"
+      className="glass-panel flex w-80 shrink-0 flex-col border-y-0 border-r-0 lg:sticky lg:top-[49px] lg:h-[calc(100vh-49px)]"
     >
       {/* Sidebar Header */}
       <div className="flex items-center justify-between border-b border-subtle px-4 py-3">
@@ -150,7 +163,7 @@ export const OpenTabsSidebar: React.FC<OpenTabsSidebarProps> = ({
                 <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted opacity-50 group-hover:opacity-100" />
                 <img
                   src={favicon}
-                  alt=""
+                  alt="" decoding="async" loading="lazy"
                   className="privacy-sensitive h-4 w-4 shrink-0 rounded-sm object-contain"
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).style.visibility = 'hidden';

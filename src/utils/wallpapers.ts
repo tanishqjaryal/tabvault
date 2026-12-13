@@ -1,5 +1,15 @@
 import type { AppSettings, WallpaperPreset } from '../types/models';
 
+const WALLPAPER_CACHE_KEY = 'tabvault_wallpaper_cache_v1';
+
+interface CachedWallpaperState {
+  theme: 'dark' | 'light';
+  wallpaperId: string;
+  customDataUrl: string;
+  presetCss: string;
+  presetSize: string;
+}
+
 export const WALLPAPER_PRESETS: WallpaperPreset[] = [
   // Dark Collection
   {
@@ -99,24 +109,137 @@ export function resolveThemeMode(theme: AppSettings['theme']): 'dark' | 'light' 
   return theme;
 }
 
+export function getPresetById(wallpaperId: string, resolvedTheme: 'dark' | 'light'): WallpaperPreset {
+  return (
+    WALLPAPER_PRESETS.find((w) => w.id === wallpaperId) ||
+    WALLPAPER_PRESETS.find((w) => w.category === resolvedTheme) ||
+    WALLPAPER_PRESETS[0]
+  );
+}
+
+/**
+ * Compresses an uploaded image file or data URL onto an offscreen <canvas>
+ * capped at maxWidth (default 1920px) and 0.82 WebP/JPEG quality to minimize
+ * localStorage & RAM footprint while painting instantaneously.
+ */
+export function compressWallpaperImage(
+  file: File,
+  maxWidth = 1920,
+  quality = 0.82
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      try {
+        const scale = img.naturalWidth > maxWidth ? maxWidth / img.naturalWidth : 1;
+        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) {
+          reject(new Error('Canvas 2D context unavailable'));
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        let compressed = canvas.toDataURL('image/webp', quality);
+        if (!compressed || !compressed.startsWith('data:image/webp')) {
+          compressed = canvas.toDataURL('image/jpeg', quality);
+        }
+        resolve(compressed);
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Failed to decode wallpaper image'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+export function readCachedWallpaper(): CachedWallpaperState | null {
+  try {
+    const raw = localStorage.getItem(WALLPAPER_CACHE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as CachedWallpaperState;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedWallpaper(state: CachedWallpaperState): void {
+  try {
+    localStorage.setItem(WALLPAPER_CACHE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+/**
+ * Synchronous frame-0 wallpaper & theme hydration called before React mounts
+ * in src/main.tsx so there is zero white/blank flash on New Tab open.
+ */
+export function hydrateWallpaperSync(): void {
+  const cached = readCachedWallpaper();
+  const resolvedTheme =
+    cached?.theme ||
+    (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+
+  document.documentElement.setAttribute('data-theme', resolvedTheme);
+
+  const body = document.body;
+  if (!body) return;
+
+  if (cached?.customDataUrl) {
+    body.style.backgroundColor = resolvedTheme === 'dark' ? '#090d16' : '#f8fafc';
+    body.style.backgroundImage = `linear-gradient(rgba(0,0,0,0.34), rgba(0,0,0,0.42)), url("${cached.customDataUrl}")`;
+    body.style.backgroundPosition = 'center';
+    body.style.backgroundSize = 'cover';
+    body.style.backgroundRepeat = 'no-repeat';
+    return;
+  }
+
+  const presetCss = cached?.presetCss || getPresetById('dark-aurora', resolvedTheme).css;
+  const presetSize = cached?.presetSize || 'cover';
+  body.style.background = presetCss;
+  body.style.backgroundSize = presetSize;
+}
+
 export function applyThemeAndWallpaper(settings: AppSettings, isPopup = false): void {
   const resolved = resolveThemeMode(settings.theme);
   document.documentElement.setAttribute('data-theme', resolved);
 
   if (isPopup) return;
 
+  const preset = getPresetById(settings.wallpaperId, resolved);
+  const customDataUrl = settings.customWallpaperDataUrl || '';
+
+  writeCachedWallpaper({
+    theme: resolved,
+    wallpaperId: preset.id,
+    customDataUrl,
+    presetCss: preset.css,
+    presetSize: preset.size || 'cover'
+  });
+
   const body = document.body;
-  if (settings.customWallpaperDataUrl) {
-    body.style.background = `linear-gradient(rgba(0,0,0,0.34), rgba(0,0,0,0.42)), url("${settings.customWallpaperDataUrl}") center / cover fixed no-repeat`;
+  if (customDataUrl) {
+    // Clear body image once React's GPU-accelerated <img> wallpaper layer is mounted
+    body.style.background = resolved === 'dark' ? '#090d16' : '#f8fafc';
     return;
   }
 
-  const preset =
-    WALLPAPER_PRESETS.find((w) => w.id === settings.wallpaperId) ||
-    WALLPAPER_PRESETS.find((w) => w.category === resolved) ||
-    WALLPAPER_PRESETS[0];
-
   body.style.background = preset.css;
   body.style.backgroundSize = preset.size || 'cover';
-  body.style.backgroundAttachment = 'fixed';
 }

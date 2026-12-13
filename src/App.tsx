@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Plus,
@@ -9,7 +9,9 @@ import {
   CornerDownLeft,
   Globe,
   X,
-  EyeOff
+  EyeOff,
+  FolderKanban,
+  Layers
 } from 'lucide-react';
 import {
   db,
@@ -37,6 +39,7 @@ import {
   getChromeBookmarkTree,
   getDomain,
   getFaviconUrl,
+  launchBoardAsTabGroup,
   openInIncognito,
   queryCurrentWindowTabs
 } from './utils/chromeApi';
@@ -46,6 +49,7 @@ import { OpenTabsSidebar } from './components/OpenTabsSidebar';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { ZenHero } from './components/ZenHero';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import {
   BoardModal,
   BookmarkModal,
@@ -57,6 +61,17 @@ import {
 import { Toast, type ToastMessage } from './components/Toast';
 
 type SpotlightOption =
+  | {
+      kind: 'board';
+      id: string;
+      boardId: string;
+      pageId: string;
+      title: string;
+      subtitle: string;
+      color: string;
+      linkCount: number;
+      urls: string[];
+    }
   | { kind: 'bookmark'; id: string; title: string; subtitle: string; url: string }
   | { kind: 'direct'; id: string; title: string; subtitle: string; url: string }
   | { kind: 'google'; id: string; title: string; subtitle: string; url: string };
@@ -104,6 +119,8 @@ export const App: React.FC = () => {
   const [ready, setReady] = useState(false);
   const [isZenMode, setIsZenMode] = useState(true);
   const [revealCycle, setRevealCycle] = useState(0);
+  const [highlightedBoardId, setHighlightedBoardId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   // Universal Type-Anywhere Spotlight Launcher state
   const [launcherQuery, setLauncherQuery] = useState('');
@@ -118,6 +135,7 @@ export const App: React.FC = () => {
 
   // Modals & Overlays
   const [showPalette, setShowPalette] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [bookmarkModal, setBookmarkModal] = useState<{
     board: Board;
     editing?: Bookmark | null;
@@ -131,6 +149,7 @@ export const App: React.FC = () => {
 
   const hasAnyModalOpen = Boolean(
     showPalette ||
+      showShortcuts ||
       bookmarkModal ||
       boardModal ||
       pageModal ||
@@ -139,17 +158,43 @@ export const App: React.FC = () => {
       showSettings
   );
 
-  const exitZenMode = () => {
+  const closeAllModals = useCallback(() => {
+    setShowPalette(false);
+    setShowShortcuts(false);
+    setBookmarkModal(null);
+    setBoardModal(null);
+    setPageModal(null);
+    setShowTrash(false);
+    setShowWallpapers(false);
+    setShowSettings(false);
+  }, []);
+
+  const exitZenMode = useCallback(() => {
     setIsZenMode((prev) => {
       if (prev) setRevealCycle((c) => c + 1);
       return false;
     });
-  };
+    if (document.activeElement === launcherInputRef.current) {
+      launcherInputRef.current?.blur();
+    }
+  }, []);
 
-  const enterZenMode = () => {
+  const enterZenMode = useCallback(() => {
     setIsZenMode(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, []);
+
+  const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
+    const id = Date.now();
+    setToast({ id, text, tone });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+    }, 2800);
+  }, []);
+
+  const patchSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    await updateSettings(patch);
+  }, []);
 
   useEffect(() => {
     ensureDatabaseReady().then(() => setReady(true));
@@ -172,9 +217,9 @@ export const App: React.FC = () => {
     applyThemeAndWallpaper(settings, false);
   }, [settings]);
 
-  // Focus window + spotlight input on mount with 50ms and 150ms fallback timeouts
+  // Focus window + spotlight input on mount / Zen return with 50ms and 150ms fallbacks
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !isZenMode || hasAnyModalOpen) return;
     const focusLauncher = () => {
       window.focus();
       launcherInputRef.current?.focus();
@@ -186,9 +231,32 @@ export const App: React.FC = () => {
       window.clearTimeout(t50);
       window.clearTimeout(t150);
     };
-  }, [ready, isZenMode]);
+  }, [ready, isZenMode, hasAnyModalOpen]);
 
-  // Live filtered results for the Universal Type-Anywhere Spotlight Launcher
+  // Clear highlight timer on unmount
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Pre-group bookmarks by boardId for O(1) lookup in Spotlight & Workspace
+  const bookmarksByBoardId = useMemo(() => {
+    const map = new Map<string, Bookmark[]>();
+    for (const bm of allBookmarks) {
+      const list = map.get(bm.boardId);
+      if (list) {
+        list.push(bm);
+      } else {
+        map.set(bm.boardId, [bm]);
+      }
+    }
+    return map;
+  }, [allBookmarks]);
+
+  // Unified Board + Bookmark live search for Universal Type-Anywhere Spotlight Launcher
   const launcherOptions = useMemo<SpotlightOption[]>(() => {
     const q = launcherQuery.trim();
     if (!q) return [];
@@ -200,6 +268,27 @@ export const App: React.FC = () => {
     const pageMap = new Map(pages.map((p) => [p.id, `${p.icon} ${p.name}`]));
     const boardMap = new Map(allBoards.map((b) => [b.id, b.name]));
 
+    // Matching Boards displayed first at the top
+    const matchedBoards: SpotlightOption[] = allBoards
+      .filter((b) => !lockedVaultIds.has(b.pageId))
+      .filter((b) => b.name.toLowerCase().includes(qLower))
+      .slice(0, 4)
+      .map((b) => {
+        const bms = bookmarksByBoardId.get(b.id) || [];
+        return {
+          kind: 'board',
+          id: `board_${b.id}`,
+          boardId: b.id,
+          pageId: b.pageId,
+          title: b.name,
+          subtitle: pageMap.get(b.pageId) || 'Workspace',
+          color: b.color,
+          linkCount: bms.length,
+          urls: bms.map((bm) => bm.url)
+        };
+      });
+
+    // Matching Bookmarks right below Boards
     const matchedBookmarks: SpotlightOption[] = allBookmarks
       .filter((bm) => !lockedVaultIds.has(bm.pageId))
       .filter(
@@ -217,34 +306,111 @@ export const App: React.FC = () => {
         url: bm.url
       }));
 
-    return [...matchedBookmarks, ...buildFallbackOptions(q)];
-  }, [launcherQuery, pages, allBoards, allBookmarks, vaultUnlocked]);
+    return [...matchedBoards, ...matchedBookmarks, ...buildFallbackOptions(q)];
+  }, [launcherQuery, pages, allBoards, allBookmarks, bookmarksByBoardId, vaultUnlocked]);
 
   useEffect(() => {
     setLauncherIndex(0);
   }, [launcherQuery]);
 
-  const launchSpotlightOption = async (opt: SpotlightOption, incognito = false) => {
-    if (incognito) {
-      await openInIncognito(opt.url);
+  const jumpToBoard = useCallback(
+    async (boardId: string, pageId: string) => {
       setLauncherQuery('');
+      setSearchQuery('');
+      await patchSettings({ activePageId: pageId });
+      await db.boards.update(boardId, { collapsed: false });
+      exitZenMode();
+
+      setHighlightedBoardId(boardId);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedBoardId(null);
+      }, 2400);
+
+      window.setTimeout(() => {
+        const el = document.querySelector(`[data-board-id="${boardId}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 140);
+    },
+    [patchSettings, exitZenMode]
+  );
+
+  const handleQuickLaunchBoardGroup = useCallback(
+    async (opt: Extract<SpotlightOption, { kind: 'board' }>, e?: React.MouseEvent) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (opt.urls.length === 0) {
+        showToast(`"${opt.title}" has no bookmarks yet`, 'info');
+        return;
+      }
+      const res = await launchBoardAsTabGroup(opt.title, opt.color, opt.urls);
+      setLauncherQuery('');
+      showToast(
+        res.grouped
+          ? `Launched "${opt.title}" Tab Group (${res.count} tabs)`
+          : `Opened ${res.count} tab(s) from "${opt.title}"`
+      );
+    },
+    [showToast]
+  );
+
+  const launchSpotlightOption = useCallback(
+    async (opt: SpotlightOption, incognito = false) => {
+      if (opt.kind === 'board') {
+        await jumpToBoard(opt.boardId, opt.pageId);
+        return;
+      }
+      if (incognito) {
+        await openInIncognito(opt.url);
+        setLauncherQuery('');
+        return;
+      }
+      if (settings.openInNewTab) {
+        window.open(opt.url, '_blank', 'noopener,noreferrer');
+        setLauncherQuery('');
+      } else {
+        window.location.href = opt.url;
+      }
+    },
+    [jumpToBoard, settings.openInNewTab]
+  );
+
+  const openQuickNewBookmark = useCallback(() => {
+    if (isActivePageLocked) {
+      showToast('Unlock the Vault first to add a bookmark', 'error');
       return;
     }
-    if (settings.openInNewTab) {
-      window.open(opt.url, '_blank', 'noopener,noreferrer');
-      setLauncherQuery('');
+    const pageBoards = allBoards.filter((b) => b.pageId === activePageId);
+    exitZenMode();
+    if (pageBoards.length > 0) {
+      setBookmarkModal({ board: pageBoards[0], editing: null });
     } else {
-      window.location.href = opt.url;
+      setBoardModal({ editing: null });
+      showToast('Create a board first to add bookmarks', 'info');
     }
-  };
+  }, [isActivePageLocked, allBoards, activePageId, exitZenMode, showToast]);
 
-  // Single universal window keydown listener (works in BOTH Zen Mode and Normal Mode)
+  // Single universal window keydown listener (Zen Mode + Normal Mode + Global Shortcuts)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Ctrl+K / Cmd+K Command Palette
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setShowShortcuts(false);
         setShowPalette((prev) => !prev);
+        return;
+      }
+
+      // Esc closes any open modal cleanly
+      if (e.key === 'Escape' && hasAnyModalOpen) {
+        e.preventDefault();
+        closeAllModals();
         return;
       }
 
@@ -264,11 +430,79 @@ export const App: React.FC = () => {
 
       if (isOtherEditableFocused) return;
 
-      // Space in Zen Mode when search is empty -> reveal Boards
-      if (isZenMode && e.code === 'Space' && launcherQuery.length === 0) {
-        e.preventDefault();
-        exitZenMode();
-        return;
+      // Global Alt + Key shortcuts (work in both Zen and Normal Mode, even if launcher is focused)
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        switch (e.code) {
+          case 'KeyN':
+            e.preventDefault();
+            setLauncherQuery('');
+            openQuickNewBookmark();
+            return;
+          case 'KeyB':
+            e.preventDefault();
+            setLauncherQuery('');
+            exitZenMode();
+            setBoardModal({ editing: null });
+            return;
+          case 'KeyP': {
+            e.preventDefault();
+            const nextPrivacy = !settings.privacyMode;
+            patchSettings({ privacyMode: nextPrivacy });
+            showToast(
+              nextPrivacy ? 'Privacy Mode enabled (hover to peek)' : 'Privacy Mode off',
+              'info'
+            );
+            return;
+          }
+          case 'KeyT': {
+            e.preventDefault();
+            const nextSidebar = !settings.openTabsSidebarOpen;
+            if (nextSidebar && isZenMode) exitZenMode();
+            patchSettings({ openTabsSidebarOpen: nextSidebar });
+            return;
+          }
+          case 'KeyZ':
+            e.preventDefault();
+            setLauncherQuery('');
+            if (isZenMode) {
+              exitZenMode();
+            } else {
+              enterZenMode();
+            }
+            return;
+          default:
+            break;
+        }
+      }
+
+      // Shortcuts active when search query is empty (so typing numbers or '?' in a query still works)
+      if (launcherQuery.length === 0 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // '?' (Shift + /) opens Keyboard Shortcuts Cheat-Sheet Modal
+        if (e.key === '?') {
+          e.preventDefault();
+          setShowShortcuts(true);
+          return;
+        }
+
+        // '1'–'9' switches directly to Page 1–9
+        if (/^[1-9]$/.test(e.key)) {
+          const targetIdx = Number(e.key) - 1;
+          const targetPage = pages[targetIdx];
+          if (targetPage) {
+            e.preventDefault();
+            patchSettings({ activePageId: targetPage.id });
+            if (isZenMode) exitZenMode();
+            showToast(`Switched to ${targetPage.icon} ${targetPage.name}`, 'info');
+          }
+          return;
+        }
+
+        // Space in Zen Mode when search is empty -> reveal Boards
+        if (isZenMode && e.code === 'Space') {
+          e.preventDefault();
+          exitZenMode();
+          return;
+        }
       }
 
       // Esc clears the floating search bar first before returning to Zen Mode
@@ -311,14 +545,15 @@ export const App: React.FC = () => {
         }
       }
 
-      // Type-anywhere capture with NO isZenMode restriction
+      // Type-anywhere capture across BOTH Zen Mode and Normal Mode
       if (
         !isLauncherFocused &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
         e.key.length === 1 &&
-        e.key !== ' '
+        e.key !== ' ' &&
+        e.key !== '/'
       ) {
         e.preventDefault();
         window.focus();
@@ -334,11 +569,20 @@ export const App: React.FC = () => {
   }, [
     isZenMode,
     hasAnyModalOpen,
+    closeAllModals,
     launcherQuery,
     launcherOptions,
     launcherIndex,
     searchQuery,
-    settings.openInNewTab
+    pages,
+    settings.privacyMode,
+    settings.openTabsSidebarOpen,
+    openQuickNewBookmark,
+    exitZenMode,
+    enterZenMode,
+    patchSettings,
+    showToast,
+    launchSpotlightOption
   ]);
 
   // Scrolling down in Zen Mode smoothly reveals the Workspace
@@ -351,19 +595,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('wheel', onWheel, { passive: true });
     return () => window.removeEventListener('wheel', onWheel);
-  }, [isZenMode, hasAnyModalOpen]);
-
-  const showToast = (text: string, tone: ToastMessage['tone'] = 'success') => {
-    const id = Date.now();
-    setToast({ id, text, tone });
-    setTimeout(() => {
-      setToast((prev) => (prev?.id === id ? null : prev));
-    }, 2800);
-  };
-
-  const patchSettings = async (patch: Partial<AppSettings>) => {
-    await updateSettings(patch);
-  };
+  }, [isZenMode, hasAnyModalOpen, exitZenMode]);
 
   // Smart Search filtering for Workspace Boards
   const visibleBoardsWithBookmarks = useMemo(() => {
@@ -382,7 +614,7 @@ export const App: React.FC = () => {
 
     return candidateBoards
       .map((board) => {
-        const boardBookmarks = allBookmarks.filter((bm) => bm.boardId === board.id);
+        const boardBookmarks = bookmarksByBoardId.get(board.id) || [];
         if (!q) {
           return { board, bookmarks: boardBookmarks, pageNameBadge: undefined };
         }
@@ -408,7 +640,7 @@ export const App: React.FC = () => {
       .filter((entry) => !q || entry.bookmarks.length > 0);
   }, [
     allBoards,
-    allBookmarks,
+    bookmarksByBoardId,
     activePageId,
     pages,
     vaultUnlocked,
@@ -416,6 +648,88 @@ export const App: React.FC = () => {
     searchScope,
     exactMatch
   ]);
+
+  // Memoized BoardCard callbacks to prevent unnecessary re-renders
+  const handleAddBookmarkModal = useCallback((b: Board) => {
+    setBookmarkModal({ board: b, editing: null });
+  }, []);
+
+  const handleEditBoardModal = useCallback((b: Board) => {
+    setBoardModal({ editing: b });
+  }, []);
+
+  const handleDeleteBoard = useCallback(
+    async (boardId: string) => {
+      await trashBoard(boardId);
+      showToast('Board moved to Trash', 'info');
+    },
+    [showToast]
+  );
+
+  const handleToggleCollapseBoard = useCallback((b: Board) => {
+    db.boards.update(b.id, { collapsed: !b.collapsed });
+  }, []);
+
+  const handleEditBookmarkModal = useCallback((board: Board, bm: Bookmark) => {
+    setBookmarkModal({ board, editing: bm });
+  }, []);
+
+  const handleDeleteBookmark = useCallback(
+    async (bmId: string) => {
+      await trashBookmark(bmId);
+      showToast('Bookmark moved to Trash', 'info');
+    },
+    [showToast]
+  );
+
+  const handleCopyUrl = useCallback(
+    async (url: string) => {
+      await navigator.clipboard.writeText(url);
+      showToast('URL copied to clipboard');
+    },
+    [showToast]
+  );
+
+  const handleLaunchTabGroupResult = useCallback(
+    (name: string, count: number, grouped: boolean) => {
+      showToast(
+        grouped
+          ? `Launched "${name}" Tab Group (${count} tabs)`
+          : `Opened ${count} tab(s) from "${name}"`
+      );
+    },
+    [showToast]
+  );
+
+  const handleDropOpenTab = useCallback(
+    async (board: Board, tab: { id: number; title: string; url: string }) => {
+      const res = await quickSaveUrlToBoard({
+        title: tab.title,
+        url: tab.url,
+        boardId: board.id
+      });
+      if (res.duplicate) {
+        showToast(`Already saved in ${board.name}`, 'info');
+      } else {
+        showToast(`Saved tab to "${board.name}"`);
+      }
+    },
+    [showToast]
+  );
+
+  const handleMoveBookmark = useCallback(
+    (bmId: string, toBoardId: string, targetBmId: string | null, insertBefore: boolean) => {
+      moveBookmark(bmId, toBoardId, targetBmId, insertBefore);
+    },
+    []
+  );
+
+  const handleReorderBoard = useCallback(
+    (pageId: string, dragId: string, targetId: string) => {
+      reorderBoardsOnPage(pageId, dragId, targetId);
+    },
+    []
+  );
 
   const handleSaveBookmark = async (data: { title: string; url: string; note: string }) => {
     if (!bookmarkModal) return;
@@ -489,31 +803,18 @@ export const App: React.FC = () => {
     showToast('Page moved to Trash', 'info');
   };
 
-  const handleStashAllTabs = async (tabs: OpenBrowserTab[]) => {
-    if (!activePageId || tabs.length === 0) return;
-    if (isActivePageLocked) {
-      showToast('Unlock the Vault or switch to another page to stash tabs', 'error');
-      return;
-    }
-    const { board, count } = await stashTabsIntoNewBoard(activePageId, tabs);
-    showToast(`Stashed ${count} tab(s) into "${board.name}"`);
-  };
-
-  const handleDropOpenTab = async (
-    board: Board,
-    tab: { id: number; title: string; url: string }
-  ) => {
-    const res = await quickSaveUrlToBoard({
-      title: tab.title,
-      url: tab.url,
-      boardId: board.id
-    });
-    if (res.duplicate) {
-      showToast(`Already saved in ${board.name}`, 'info');
-    } else {
-      showToast(`Saved tab to "${board.name}"`);
-    }
-  };
+  const handleStashAllTabs = useCallback(
+    async (tabs: OpenBrowserTab[]) => {
+      if (!activePageId || tabs.length === 0) return;
+      if (isActivePageLocked) {
+        showToast('Unlock the Vault or switch to another page to stash tabs', 'error');
+        return;
+      }
+      const { board, count } = await stashTabsIntoNewBoard(activePageId, tabs);
+      showToast(`Stashed ${count} tab(s) into "${board.name}"`);
+    },
+    [activePageId, isActivePageLocked, showToast]
+  );
 
   const handleImportChrome = async () => {
     try {
@@ -535,7 +836,7 @@ export const App: React.FC = () => {
     a.href = url;
     a.download = `tabvault-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Workspace exported as JSON');
   };
 
@@ -551,17 +852,31 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleToggleClockFormat = useCallback(() => {
+    patchSettings({ clockFormat: settings.clockFormat === '12h' ? '24h' : '12h' });
+  }, [patchSettings, settings.clockFormat]);
+
+  const handleOpenSettings = useCallback(() => {
+    setShowSettings(true);
+  }, []);
+
   const paletteActions = useMemo<PaletteAction[]>(
     () => [
       {
         id: 'toggle-zen',
-        label: isZenMode ? 'Open Boards Workspace' : 'Enter Zen Mode',
+        label: isZenMode ? 'Open Boards Workspace (Alt+Z)' : 'Enter Zen Mode (Alt+Z)',
         hint: isZenMode ? 'Show navbar and bookmark boards' : 'Hide boards and show Clock & Weather',
         run: () => (isZenMode ? exitZenMode() : enterZenMode())
       },
       {
+        id: 'new-bookmark',
+        label: 'Create New Bookmark (Alt+N)',
+        hint: 'Add a link to the active page',
+        run: openQuickNewBookmark
+      },
+      {
         id: 'new-board',
-        label: 'Create New Board',
+        label: 'Create New Board (Alt+B)',
         hint: 'Add a color-coded board to the current page',
         run: () => {
           exitZenMode();
@@ -579,7 +894,9 @@ export const App: React.FC = () => {
       },
       {
         id: 'toggle-sidebar',
-        label: settings.openTabsSidebarOpen ? 'Hide Open Tabs Sidebar' : 'Show Open Tabs Sidebar',
+        label: settings.openTabsSidebarOpen
+          ? 'Hide Open Tabs Sidebar (Alt+T)'
+          : 'Show Open Tabs Sidebar (Alt+T)',
         hint: 'Toggle live browser tabs drawer',
         run: () => {
           exitZenMode();
@@ -603,9 +920,17 @@ export const App: React.FC = () => {
       },
       {
         id: 'toggle-privacy',
-        label: settings.privacyMode ? 'Disable Privacy Mode' : 'Enable Privacy Mode',
+        label: settings.privacyMode
+          ? 'Disable Privacy Mode (Alt+P)'
+          : 'Enable Privacy Mode (Alt+P)',
         hint: 'Blur bookmark titles & favicons',
         run: () => patchSettings({ privacyMode: !settings.privacyMode })
+      },
+      {
+        id: 'shortcuts-sheet',
+        label: 'Keyboard Shortcuts Cheat-Sheet (?)',
+        hint: 'View all TabVault keyboard shortcuts',
+        run: () => setShowShortcuts(true)
       },
       {
         id: 'toggle-theme',
@@ -645,7 +970,18 @@ export const App: React.FC = () => {
           ]
         : [])
     ],
-    [isZenMode, settings, trashItems.length, vaultUnlocked, activePageId, isActivePageLocked]
+    [
+      isZenMode,
+      settings,
+      trashItems.length,
+      vaultUnlocked,
+      exitZenMode,
+      enterZenMode,
+      openQuickNewBookmark,
+      patchSettings,
+      handleStashAllTabs,
+      showToast
+    ]
   );
 
   if (!ready) {
@@ -660,41 +996,53 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`relative min-h-screen flex flex-col overflow-x-hidden ${
+      className={`relative flex min-h-screen flex-col overflow-x-hidden ${
         settings.privacyMode ? 'privacy-blur' : ''
       }`}
     >
+      {/* Hardware-Accelerated Custom Wallpaper Layer (decoding="async", zero repaint on scroll) */}
+      {settings.customWallpaperDataUrl && (
+        <div className="wallpaper-layer overflow-hidden" aria-hidden="true">
+          <img
+            src={settings.customWallpaperDataUrl}
+            alt=""
+            decoding="async"
+            fetchPriority="high"
+            className="h-full w-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/35 to-black/45" />
+        </div>
+      )}
+
       {/* Minimalist Zen Mode Hero Overlay */}
       <ZenHero
         visible={isZenMode}
         clockFormat={settings.clockFormat || '24h'}
         weatherCity={settings.weatherCity || ''}
         weatherUnit={settings.weatherUnit || 'C'}
-        onToggleClockFormat={() =>
-          patchSettings({ clockFormat: settings.clockFormat === '12h' ? '24h' : '12h' })
-        }
-        onOpenWeatherSettings={() => setShowSettings(true)}
+        onToggleClockFormat={handleToggleClockFormat}
+        onOpenWeatherSettings={handleOpenSettings}
       />
 
-      {/* Universal Type-Anywhere Spotlight Launcher (Always Mounted at Root in Zen & Normal Mode) */}
+      {/* Universal Type-Anywhere Spotlight Launcher (Boards + Bookmarks + Web, Always Mounted) */}
       <div
         className={
           showSpotlightBar
             ? isZenMode
               ? 'fixed inset-x-0 top-[calc(50%+104px)] z-40 flex justify-center px-6'
-              : 'fixed inset-x-0 top-20 z-40 flex justify-center px-6'
+              : 'fixed inset-x-0 top-16 z-40 flex justify-center px-6'
             : 'pointer-events-none fixed left-0 top-0 -z-50 h-0 w-0 overflow-hidden opacity-0'
         }
       >
         {!isZenMode && launcherQuery.length > 0 && (
           <div
-            className="fixed inset-0 -z-10 bg-black/45 backdrop-blur-sm"
+            className="fixed inset-0 -z-10 bg-black/45"
             onClick={() => setLauncherQuery('')}
           />
         )}
 
         <div className="relative w-full max-w-lg">
-          <div className="glass-panel flex items-center gap-2.5 rounded-full px-4 py-2.5 shadow-glass transition-all duration-200 focus-within:border-indigo-400/70 focus-within:ring-2 focus-within:ring-indigo-500/30">
+          <div className="glass-panel flex items-center gap-2.5 rounded-full border-white/15 px-4 py-2.5 shadow-glass transition-colors duration-200 focus-within:border-indigo-400/70 focus-within:ring-2 focus-within:ring-indigo-500/30">
             <Search className="h-4 w-4 shrink-0 text-muted" />
             <input
               ref={launcherInputRef}
@@ -703,8 +1051,8 @@ export const App: React.FC = () => {
               onChange={(e) => setLauncherQuery(e.target.value)}
               placeholder={
                 isZenMode
-                  ? 'Search or press Space to open Boards...'
-                  : 'Type to jump to bookmarks, websites, or Google...'
+                  ? 'Search boards, bookmarks, or press Space...'
+                  : 'Type anywhere to jump to boards, bookmarks, or Google...'
               }
               aria-label="Universal type-anywhere search launcher"
               className="w-full bg-transparent text-sm text-primary placeholder:text-secondary/80 focus:outline-none"
@@ -728,7 +1076,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={exitZenMode}
                   title="Open Boards Workspace (Space)"
-                  className="flex shrink-0 items-center gap-1 rounded-full border border-subtle bg-black/20 px-2.5 py-1 text-[11px] font-medium text-secondary hover:border-strong hover:text-primary transition-colors"
+                  className="flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[11px] font-medium text-secondary hover:border-strong hover:text-primary transition-colors"
                 >
                   <span>Boards</span>
                   <ChevronDown className="h-3.5 w-3.5" />
@@ -738,9 +1086,68 @@ export const App: React.FC = () => {
           </div>
 
           {launcherOptions.length > 0 && (
-            <div className="glass-modal absolute left-0 right-0 top-full z-40 mt-2 overflow-hidden rounded-2xl p-1.5 text-left shadow-glass">
+            <div className="glass-modal absolute left-0 right-0 top-full z-40 mt-2 overflow-hidden rounded-2xl border border-white/10 p-1.5 text-left shadow-glass">
               {launcherOptions.map((opt, idx) => {
                 const active = idx === launcherIndex;
+
+                if (opt.kind === 'board') {
+                  return (
+                    <div
+                      key={opt.id}
+                      role="option"
+                      aria-selected={active}
+                      onMouseEnter={() => setLauncherIndex(idx)}
+                      onClick={() => launchSpotlightOption(opt, false)}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${
+                        active
+                          ? 'bg-indigo-600/25 text-primary'
+                          : 'text-secondary hover:bg-white/5'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-black/25"
+                          style={{ color: opt.color }}
+                        >
+                          <FolderKanban className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: opt.color }}
+                            />
+                            <span className="truncate text-sm font-semibold text-primary">
+                              {opt.title}
+                            </span>
+                            <span className="shrink-0 rounded-full border border-white/10 bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-secondary">
+                              {opt.linkCount} {opt.linkCount === 1 ? 'link' : 'links'}
+                            </span>
+                          </div>
+                          <div className="truncate text-[11px] text-muted">
+                            Board · {opt.subtitle}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {opt.linkCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleQuickLaunchBoardGroup(opt, e)}
+                            title="Launch as Tab Group"
+                            className="flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-indigo-500/15 px-2 py-1 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/30 transition-colors"
+                          >
+                            <Layers className="h-3 w-3" />
+                            <span className="hidden sm:inline">Group</span>
+                          </button>
+                        )}
+                        {active && <CornerDownLeft className="h-3.5 w-3.5 text-indigo-300" />}
+                      </div>
+                    </div>
+                  );
+                }
+
                 return (
                   <button
                     key={opt.id}
@@ -752,11 +1159,12 @@ export const App: React.FC = () => {
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-subtle bg-black/20">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/10 bg-black/20">
                         {opt.kind === 'bookmark' ? (
                           <img
                             src={getFaviconUrl(opt.url, 32)}
                             alt=""
+                            decoding="async"
                             className="privacy-sensitive h-4 w-4 object-contain"
                             onError={(e) => {
                               (e.currentTarget as HTMLImageElement).style.visibility = 'hidden';
@@ -793,9 +1201,10 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      {/* Top Navigation Bar */}
+      {/* Top Navigation Bar (Minimal Flush-Left Page Tabs, Zero Logo Clutter) */}
       <Header
         visible={!isZenMode}
+        modalOpen={hasAnyModalOpen}
         pages={pages}
         activePageId={activePageId}
         settings={settings}
@@ -812,6 +1221,7 @@ export const App: React.FC = () => {
         onScopeChange={setSearchScope}
         onExactMatchToggle={() => setExactMatch((v) => !v)}
         onOpenCommandPalette={() => setShowPalette(true)}
+        onOpenShortcuts={() => setShowShortcuts(true)}
         onEnterZenMode={enterZenMode}
         onAddBoard={() => setBoardModal({ editing: null })}
         onTogglePrivacy={() => {
@@ -831,18 +1241,18 @@ export const App: React.FC = () => {
           showToast('Vault locked', 'info');
         }}
         onOpenWallpapers={() => setShowWallpapers(true)}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={handleOpenSettings}
         onOpenTrash={() => setShowTrash(true)}
       />
 
       {/* Main Workspace & Open Tabs Sidebar */}
       <div
         aria-hidden={isZenMode}
-        className={`workspace-content flex flex-1 min-w-0 ${
+        className={`workspace-content flex min-w-0 flex-1 ${
           isZenMode ? 'workspace-content-hidden' : 'workspace-content-visible'
         }`}
       >
-        <main className="mx-auto w-full max-w-[1600px] flex-1 px-6 py-6 min-w-0">
+        <main className="mx-auto w-full max-w-[1680px] min-w-0 flex-1 px-4 py-4">
           {isActivePageLocked && activePage ? (
             <VaultLockScreen
               pageName={activePage.name}
@@ -858,27 +1268,27 @@ export const App: React.FC = () => {
               }}
             />
           ) : visibleBoardsWithBookmarks.length === 0 ? (
-            <div className="glass-card mx-auto mt-16 flex max-w-md flex-col items-center rounded-2xl p-8 text-center">
+            <div className="glass-card mx-auto mt-14 flex max-w-md flex-col items-center rounded-xl border-white/10 p-7 text-center">
               {searchQuery ? (
                 <>
-                  <SearchX className="mb-3 h-9 w-9 text-muted" />
-                  <h2 className="text-base font-semibold text-primary">No matching bookmarks</h2>
+                  <SearchX className="mb-2.5 h-8 w-8 text-muted" />
+                  <h2 className="text-sm font-semibold text-primary">No matching bookmarks</h2>
                   <p className="mt-1 text-xs text-muted">
-                    Try switching scope to “All Pages” or turning off Exact Match.
+                    Try switching scope to “All” or turning off Exact Match.
                   </p>
                 </>
               ) : (
                 <>
-                  <h2 className="text-base font-semibold text-primary">This page has no boards yet</h2>
+                  <h2 className="text-sm font-semibold text-primary">This page has no boards yet</h2>
                   <p className="mt-1 text-xs text-muted">
-                    Create your first board or stash open tabs from the sidebar.
+                    Press Alt+B to create a board or stash open tabs from the sidebar.
                   </p>
                   <button
                     type="button"
                     onClick={() => setBoardModal({ editing: null })}
-                    className="mt-4 flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                    className="mt-4 flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
                   >
-                    <Plus className="h-4 w-4" />
+                    <Plus className="h-3.5 w-3.5" />
                     <span>Create Board</span>
                   </button>
                 </>
@@ -887,7 +1297,7 @@ export const App: React.FC = () => {
           ) : (
             <div
               key={revealCycle}
-              className="grid grid-cols-1 items-start gap-6 md:grid-cols-2 xl:grid-cols-3"
+              className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
             >
               {visibleBoardsWithBookmarks.map(({ board, bookmarks, pageNameBadge }, index) => (
                 <div
@@ -901,36 +1311,18 @@ export const App: React.FC = () => {
                     pageNameBadge={pageNameBadge}
                     compact={settings.compactMode}
                     openInNewTab={settings.openInNewTab}
-                    onAddBookmark={(b) => setBookmarkModal({ board: b, editing: null })}
-                    onEditBoard={(b) => setBoardModal({ editing: b })}
-                    onDeleteBoard={async (boardId) => {
-                      await trashBoard(boardId);
-                      showToast('Board moved to Trash', 'info');
-                    }}
-                    onToggleCollapse={(b) => db.boards.update(b.id, { collapsed: !b.collapsed })}
-                    onEditBookmark={(bm) => setBookmarkModal({ board, editing: bm })}
-                    onDeleteBookmark={async (bmId) => {
-                      await trashBookmark(bmId);
-                      showToast('Bookmark moved to Trash', 'info');
-                    }}
-                    onCopyUrl={async (url) => {
-                      await navigator.clipboard.writeText(url);
-                      showToast('URL copied to clipboard');
-                    }}
-                    onLaunchTabGroupResult={(name, count, grouped) =>
-                      showToast(
-                        grouped
-                          ? `Launched "${name}" Tab Group (${count} tabs)`
-                          : `Opened ${count} tab(s) from "${name}"`
-                      )
-                    }
+                    highlighted={highlightedBoardId === board.id}
+                    onAddBookmark={handleAddBookmarkModal}
+                    onEditBoard={handleEditBoardModal}
+                    onDeleteBoard={handleDeleteBoard}
+                    onToggleCollapse={handleToggleCollapseBoard}
+                    onEditBookmark={handleEditBookmarkModal}
+                    onDeleteBookmark={handleDeleteBookmark}
+                    onCopyUrl={handleCopyUrl}
+                    onLaunchTabGroupResult={handleLaunchTabGroupResult}
                     onDropOpenTab={handleDropOpenTab}
-                    onMoveBookmark={(bmId, toBoardId, targetBmId, insertBefore) =>
-                      moveBookmark(bmId, toBoardId, targetBmId, insertBefore)
-                    }
-                    onReorderBoard={(dragId, targetId) =>
-                      reorderBoardsOnPage(board.pageId, dragId, targetId)
-                    }
+                    onMoveBookmark={handleMoveBookmark}
+                    onReorderBoard={handleReorderBoard}
                   />
                 </div>
               ))}
@@ -961,6 +1353,9 @@ export const App: React.FC = () => {
         }}
         openInNewTab={settings.openInNewTab}
       />
+
+      {/* Keyboard Shortcuts Cheat-Sheet Modal (?) */}
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
 
       {/* Modals */}
       {bookmarkModal && (
